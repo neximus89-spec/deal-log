@@ -1,93 +1,79 @@
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-  <meta charset="UTF-8" />
-  <title>Лог переходов сделки</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <style>
-    body {font-family:system-ui; background:#0a0f24; color:#fff; margin:0; padding:20px;}
-    h1 {margin-top:0;}
-    .btn {background:#4a7eff; border:0; padding:8px 14px; border-radius:6px; color:#fff; cursor:pointer;}
-    table {width:100%; border-collapse:collapse; margin-top:20px;}
-    th, td {padding:8px; border-bottom:1px solid #24345c;}
-    th {background:#111a38; position:sticky; top:0;}
-    .stage {font-family:monospace; background:#111a38; padding:3px 6px; border-radius:4px;}
-  </style>
-</head>
-<body>
-  <h1>Лог переходов сделки</h1>
-  <p id="meta">Загрузка данных...</p>
-  <button id="reload" class="btn">Обновить</button>
-  <button id="download" class="btn" style="background:#2d2d2d;">Скачать JSON</button>
-  <div id="output"></div>
+<script>
+const WEBHOOK_BASE = "https://loginov.bitrix24.ru/rest/1/yxt7k0mwgk5k00sz/";
+const urlParams = new URLSearchParams(window.location.search);
+const dealId = urlParams.get("deal_id");
 
-  <script>
-    // 🔧 ВСТАВЬ СВОЙ ВЕБХУК НИЖЕ:
-    const WEBHOOK_BASE = "https://YOURPORTAL.bitrix24.ru/rest/1/XXXXXXXXXXXX/"; // <-- замени и оставь слеш в конце
+const app = document.getElementById("app");
+app.innerHTML = "<p>Загрузка данных...</p>";
 
-    const params = new URLSearchParams(location.search);
-    const dealId = params.get("deal_id") || params.get("ID");
-    const output = document.getElementById("output");
-    const meta = document.getElementById("meta");
+// функция для запросов к Bitrix
+async function bxCall(method, params = {}) {
+  const res = await fetch(WEBHOOK_BASE + method, {
+    method: "POST",
+    body: new URLSearchParams(params)
+  });
+  const data = await res.json();
+  if (data.error) throw new Error(data.error_description || data.error);
+  return data.result.items || data.result || [];
+}
 
-    async function fetchLog() {
-      if (!dealId) {
-        output.innerHTML = "<p>Не передан ID сделки (?deal_id=...)</p>";
-        return;
-      }
-      const url = WEBHOOK_BASE +
-        "https://loginov.bitrix24.ru/rest/1/yxt7k0mwgk5k00sz/crm.stagehistory.list.json?entityTypeId=2&entityId=" + dealId +
-        "&order[MOVED_TIME]=ASC&select[]=OWNER_ID&select[]=STAGE_ID&select[]=STAGE_ID_FROM&select[]=STAGE_ID_TO&select[]=MOVED_BY_ID&select[]=MOVED_BY_NAME&select[]=MOVED_TIME";
-      meta.textContent = "Загрузка данных из Bitrix24...";
-      const res = await fetch(url);
-      const data = await res.json();
-      renderTable(data.result?.items || []);
+// если указан deal_id — показываем историю переходов
+if (dealId) {
+  document.title = "Лог сделки #" + dealId;
+  bxCall("crm.stagehistory.list", {
+    entityTypeId: 2,
+    entityId: dealId,
+    order: { MOVED_TIME: "ASC" },
+    select: ["STAGE_ID_FROM","STAGE_ID_TO","MOVED_TIME","MOVED_BY_NAME","CATEGORY_ID"]
+  })
+  .then(rows => {
+    if (!rows.length) {
+      app.innerHTML = `<p>Нет истории для сделки #${dealId}</p>`;
+      return;
     }
-
-    function renderTable(items) {
-      if (!items.length) {
-        output.innerHTML = "<p>Нет данных по истории.</p>";
-        return;
-      }
-      let html = "<table><tr><th>#</th><th>Из этапа</th><th>В этап</th><th>Кто сдвинул</th><th>Когда</th></tr>";
-      items.forEach((it, i) => {
-        html += `<tr>
-          <td>${i + 1}</td>
-          <td><span class='stage'>${it.STAGE_ID_FROM || "-"}</span></td>
-          <td><span class='stage'>${it.STAGE_ID_TO || it.STAGE_ID}</span></td>
-          <td>${it.MOVED_BY_NAME || it.MOVED_BY_ID || "-"}</td>
-          <td>${it.MOVED_TIME || "-"}</td>
-        </tr>`;
-      });
-      html += "</table>";
-      output.innerHTML = html;
-
-      // Кнопка для JSON
-      const json = {};
-      items.forEach(it => {
-        const id = it.OWNER_ID;
-        const stage = it.STAGE_ID_TO || it.STAGE_ID;
-        if (!json[id]) json[id] = {};
-        if (!json[id][stage]) json[id][stage] = [];
-        json[id][stage].push({
-          user_id: it.MOVED_BY_ID,
-          user_name: it.MOVED_BY_NAME,
-          changed_at: it.MOVED_TIME
-        });
-      });
-      document.getElementById("download").onclick = () => {
-        const blob = new Blob([JSON.stringify(json, null, 2)], { type: "application/json" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = `deal_${dealId}_log.json`;
-        a.click();
-        URL.revokeObjectURL(a.href);
-      };
-      meta.textContent = `Всего записей: ${items.length}`;
+    let html = `<h2>История сделки #${dealId}</h2>
+                <table border="1" cellspacing="0" cellpadding="6">
+                  <tr><th>Из этапа</th><th>В этап</th><th>Кто</th><th>Когда</th><th>Воронка</th></tr>`;
+    for (const r of rows) {
+      html += `<tr>
+        <td>${r.STAGE_ID_FROM || "-"}</td>
+        <td>${r.STAGE_ID_TO || "-"}</td>
+        <td>${r.MOVED_BY_NAME || "-"}</td>
+        <td>${r.MOVED_TIME || "-"}</td>
+        <td>${r.CATEGORY_ID ?? ""}</td>
+      </tr>`;
     }
-
-    document.getElementById("reload").onclick = fetchLog;
-    fetchLog();
-  </script>
-</body>
-</html>
+    html += "</table><p><a href='?'>← Все сделки</a></p>";
+    app.innerHTML = html;
+  })
+  .catch(e => app.innerHTML = `<p>Ошибка: ${e.message}</p>`);
+}
+// если deal_id не указан — показываем список всех сделок
+else {
+  document.title = "Все сделки";
+  bxCall("crm.deal.list", {
+    select: ["ID","TITLE","CATEGORY_ID","STAGE_ID","ASSIGNED_BY_NAME","DATE_CREATE"],
+    order: { DATE_CREATE: "DESC" },
+    start: -1
+  })
+  .then(deals => {
+    if (!deals.length) {
+      app.innerHTML = "<p>Сделки не найдены.</p>";
+      return;
+    }
+    let html = "<h2>Все сделки</h2><table border='1' cellspacing='0' cellpadding='6'><tr><th>ID</th><th>Название</th><th>Этап</th><th>Ответственный</th><th>Дата создания</th></tr>";
+    for (const d of deals.slice(0, 20)) { // покажем до 20
+      html += `<tr>
+        <td><a href='?deal_id=${d.ID}'>${d.ID}</a></td>
+        <td>${d.TITLE || ""}</td>
+        <td>${d.STAGE_ID || ""}</td>
+        <td>${d.ASSIGNED_BY_NAME || ""}</td>
+        <td>${d.DATE_CREATE || ""}</td>
+      </tr>`;
+    }
+    html += "</table>";
+    app.innerHTML = html;
+  })
+  .catch(e => app.innerHTML = `<p>Ошибка: ${e.message}</p>`);
+}
+</script>
